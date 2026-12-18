@@ -57,6 +57,57 @@ Files:
 | `onnx/model_quantized_kv16.onnx` | The same network with a float16 KV cache, used by the E2B server. Both graphs read the same weight file. |
 | `onnx/model_quantized.onnx_data` | 849 MB of weights, stored here as 9 parts of up to 95 MB |
 
+## Group-chat fine-tune (no copying other messages)
+
+The current files are this build. The first build is still in this branch's history and still served to Nexus v37.69.
+
+**The problem.** In a Nexus group chat, other bots' messages reach BootlegGPT 2 as user turns ("Name: text"). It had only been trained on two-party chats. When another bot had already answered, it often repeated that answer, word for word or nearly. Once it started copying, each next copied token had about 86% probability, so a copy ran to the end.
+
+**Test.** 160 held-out group chats (No Robots test prompts) in 4 situations:
+- another bot already answered the question
+- the human switched to a new question
+- another bot asked BootlegGPT a question
+- BootlegGPT had answered an earlier question itself
+
+Each situation ran with the browser and the E2B sampler. A reply counts as copied if it shares a run of 8+ words with an earlier message, or 30%+ of its 5-grams.
+
+| Build | Copied replies | Another bot answered first (browser) |
+|---|---|---|
+| First BootlegGPT 2 | 27 / 160 (17%) | 12 / 20 |
+| Round 1 | 17 / 160 (11%) | 9 / 20 |
+| **Round 2 (these files)** | **3 / 160 (2%)** | **2 / 20** |
+
+**Round 1** (L4, 25 min, 70 steps, peak LR 1.5e-5) trained on 5,400 generated group chats where the reply answers the latest message in its own words:
+- OpenAssistant prompts with several human answers: other bots post some answers, the target is another one
+- topic switches
+- questions from other bots
+- its own earlier answers
+- mixed chats
+
+Loss was only on the final reply, which never shares 8+ words with any earlier message. It was mixed with 2,820 chats replayed from the original set.
+
+**Round 2** (L4, 22 min, 62 steps, peak LR 8e-6) used 3,552 new preference pairs.
+- The preferred reply is in its own words.
+- The rejected reply copies something already in the chat: another bot's answer, the question it was asked, or its own earlier answer. Most copies are whole, some are just the opening.
+- Loss: likelihood on the preferred replies and on 1,200 replayed chats, plus DPO (beta 0.1) against round 1.
+
+On 150 held-out pairs:
+- Per-token log-prob of continuing a copy fell from -0.36 to -1.41.
+- Per-token log-prob of the fresh answer stayed the same (-2.01 to -2.02).
+
+**Cost** (held-out loss, first build, then round 1, then round 2):
+
+| Set | First build | Round 1 | Round 2 |
+|---|---|---|---|
+| Short questions | 2.344 | 2.344 | 2.361 |
+| Long multi-turn chats | 1.440 | 1.444 | 1.467 |
+| Long-document QA | 1.059 | 1.061 | 1.106 |
+| Long-context tasks | 1.877 | 1.885 | 1.966 |
+
+Needle tests (a fact hidden in a 4K–8K-token document) gave the same results with the first build and round 2: the code was right at 6.2K and 8K tokens, and both missed it with the fact at token 6,357 of 8K.
+
+Averaging round 1 and round 2 weights traded the two effects almost linearly, so the full round-2 weights are used.
+
 ## Limits
 
 - It is still a 774M-parameter model from 2019, and it still makes things up. Examples from a greedy run:
