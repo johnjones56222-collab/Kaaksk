@@ -59,7 +59,7 @@ Files:
 
 ## Group-chat fine-tune (no copying other messages)
 
-The current files are this build. The first build is still in this branch's history and still served to Nexus v37.69.
+The current files are this build (round 1 below). The first build is still in this branch's history and still served to Nexus v37.69.
 
 **The problem.** In a Nexus group chat, other bots' messages reach BootlegGPT 2 as user turns ("Name: text"). It had only been trained on two-party chats. When another bot had already answered, it often repeated that answer, word for word or nearly. Once it started copying, each next copied token had about 86% probability, so a copy ran to the end.
 
@@ -69,13 +69,23 @@ The current files are this build. The first build is still in this branch's hist
 - another bot asked BootlegGPT a question
 - BootlegGPT had answered an earlier question itself
 
-Each situation ran with the browser and the E2B sampler. A reply counts as copied if it shares a run of 8+ words with an earlier message, or 30%+ of its 5-grams.
+Each situation ran with two samplers:
+- **E2B:** the repetition penalty covers the whole prompt and the reply.
+- **Old browser:** the penalty covers only the last 64 reply tokens.
 
-| Build | Copied replies | Another bot answered first (browser) |
-|---|---|---|
-| First BootlegGPT 2 | 27 / 160 (17%) | 12 / 20 |
-| Round 1 | 17 / 160 (11%) | 9 / 20 |
-| **Round 2 (these files)** | **3 / 160 (2%)** | **2 / 20** |
+A reply counts as copied if it shares a run of 8+ words with an earlier message, or 30%+ of its 5-grams.
+
+A second test asks 24 fact questions twice, with both samplers, so 48 replies per column:
+- after another bot has already given the right answer (it should still answer correctly)
+- alone
+
+| Build | Copied replies | Long copies (12+ words or 40%+) | Facts, another bot answered first | Facts, asked alone |
+|---|---|---|---|---|
+| First build | 27 / 160 (17%) | 17 | 38 / 48 | 37 / 48 |
+| **Round 1 (these files)** | **17 / 160 (11%)** | **9** | **46 / 48** | **36 / 48** |
+| Round 1, E2B sampler only | 5 / 80 (6%) | | 23 / 24 | 17 / 24 |
+
+Nexus v37.70 gives the browser mode the same penalty as E2B: the whole prompt plus the reply. In this test, the old browser sampler copied 12 of 80 replies with round 1 and the E2B sampler copied 5 of 80.
 
 **Round 1** (L4, 25 min, 70 steps, peak LR 1.5e-5) trained on 5,400 generated group chats where the reply answers the latest message in its own words:
 - OpenAssistant prompts with several human answers: other bots post some answers, the target is another one
@@ -86,27 +96,36 @@ Each situation ran with the browser and the E2B sampler. A reply counts as copie
 
 Loss was only on the final reply, which never shares 8+ words with any earlier message. It was mixed with 2,820 chats replayed from the original set.
 
-**Round 2** (L4, 22 min, 62 steps, peak LR 8e-6) used 3,552 new preference pairs.
+**Cost** (held-out loss): none worth noting.
+
+| Set | First build | Round 1 |
+|---|---|---|
+| Short questions | 2.344 | 2.344 |
+| Long multi-turn chats | 1.440 | 1.444 |
+| Long-document QA | 1.059 | 1.061 |
+| Long-context tasks | 1.877 | 1.885 |
+
+Needle tests (a fact hidden in a 4K–8K-token document, greedy, E2B server code) gave the same answers as the first build:
+- the code was right at 6.2K tokens and at 8K with the fact at token 1,212
+- it was missed with the fact at token 6,357 of 8K
+
+### Tried and not used
+
+Both rounds trained on 3,552 preference pairs:
 - The preferred reply is in its own words.
-- The rejected reply copies something already in the chat: another bot's answer, the question it was asked, or its own earlier answer. Most copies are whole, some are just the opening.
-- Loss: likelihood on the preferred replies and on 1,200 replayed chats, plus DPO (beta 0.1) against round 1.
+- The rejected reply copies something already in the chat: another bot's answer, the question it was asked, or its own earlier answer.
 
-On 150 held-out pairs:
-- Per-token log-prob of continuing a copy fell from -0.36 to -1.41.
-- Per-token log-prob of the fresh answer stayed the same (-2.01 to -2.02).
+**Round 2: DPO against round 1** (L4, 22 min, 62 steps, peak LR 8e-6, beta 0.1). Its files are in this branch's history, commit e36cd43.
+- Copying fell to 3 / 160 (2%).
+- It also learned to avoid facts another bot had already stated: 26 / 48 fact answers were correct, against 46 / 48 for round 1.
+- In live tests it named someone other than Marie Curie as the first woman to win a Nobel Prize, 6 times out of 6.
+- Weight averages between round 1 and round 2 traded the two effects almost linearly.
 
-**Cost** (held-out loss, first build, then round 1, then round 2):
-
-| Set | First build | Round 1 | Round 2 |
-|---|---|---|---|
-| Short questions | 2.344 | 2.344 | 2.361 |
-| Long multi-turn chats | 1.440 | 1.444 | 1.467 |
-| Long-document QA | 1.059 | 1.061 | 1.106 |
-| Long-context tasks | 1.877 | 1.885 | 1.966 |
-
-Needle tests (a fact hidden in a 4K–8K-token document) gave the same results with the first build and round 2: the code was right at 6.2K and 8K tokens, and both missed it with the fact at token 6,357 of 8K.
-
-Averaging round 1 and round 2 weights traded the two effects almost linearly, so the full round-2 weights are used.
+**Round 3: unlikelihood** (L4, 21 min, 59 steps, peak LR 1e-5).
+- The objective pushed down every token of a rejected copy after its first 8 tokens. For repeats of its own earlier answer, it pushed down from the first token.
+- Full strength damaged general quality. Short-question loss rose from 2.344 to 2.593, and it made more things up.
+- A 40% mix of round 1 and round 3 kept facts (44 / 48) and copied 10 / 160 (6%). But it lost a long-document check that round 1 passes: the 6.2K needle answer became "The Lindqvist storage room is a storage area for storing the Lindqvist storage room."
+- The cause: answering from a document means repeating text from earlier in the prompt, which is what this objective penalizes.
 
 ## Limits
 
