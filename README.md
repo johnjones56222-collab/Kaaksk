@@ -64,6 +64,22 @@ Fact test (24 common questions, E2B sampling, up to 160 reply tokens, keyword ch
 | Analog Horror Mode, first run | 22/24 | 22/24 | 7/24 |
 | Analog Horror Mode (this build) | 19/24 | 21/24 | 5/24 (2 of them are real copies; the rest are short restatements such as "the first woman to win a Nobel Prize") |
 
+Copy test (60 Nexus-style group chats from held-out No Robots questions, E2B sampling, 160 tokens; a reply counts as a copy if it shares 8+ words in a row, or 30% of its 5-word sequences, with the other bot's message):
+
+| Build | Another bot already answered | Another bot asks it | Its own earlier answer | New question after another bot | All | Mean 5-word overlap (answered) |
+|---|---|---|---|---|---|---|
+| First run | 6/15 | 1/15 | 0/15 | 0/15 | 7/60 (12%) | 0.14 |
+| This build | 5/15 | 1/15 | 0/15 | 0/15 | 6/60 (10%) | 0.11 |
+| This build + the E2B server's copy block | 4/15 | 0/15 | 0/15 | 0/15 | 4/60 (7%) | 0.04 |
+
+With the copy block, the four that remain share 8 to 13 words with the other bot: names and list items ("National Museum of African American History and...", "olives, sun-dried tomatoes packed in oil") or a date sentence. They slip through because a change in punctuation or capitals breaks the exact token match.
+
+## E2B server switches
+
+The E2B template for this model starts the same `server.py` as BootlegGPT 2 with two extra switches:
+- `BG_NO_STAR=1`: every token that holds a single `*` is blocked while sampling; bold `**` stays allowed.
+- `BG_NO_COPY=1`: any token that would repeat 8 tokens in a row from another bot's message (the user turns Nexus writes as "Name: text") is blocked. The human's own messages and pasted documents are not affected.
+
 ## 8-bit build
 
 Same layout and interface as BootlegGPT 2: per-channel 8-bit ONNX, a float16-KV-cache graph for the E2B server, and the weights split into parts of up to 95 MB.
@@ -74,7 +90,7 @@ Same layout and interface as BootlegGPT 2: per-channel 8-bit ONNX, a float16-KV-
 | `onnx/model_quantized_kv16.onnx` | The same network with a float16 KV cache, used by the E2B server. Both graphs read the same weight file. |
 | `onnx/model_quantized.onnx_data` | Weights, stored here as parts of up to 95 MB |
 
-The E2B server for this model also blocks the single-asterisk tokens while sampling (bold `**` stays allowed), and Nexus strips any single `*` that still gets through.
+Nexus also strips any single `*` from this model's replies, so none can show even if one gets through.
 
 ## Limits
 
